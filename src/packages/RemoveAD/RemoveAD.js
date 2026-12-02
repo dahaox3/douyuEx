@@ -62,6 +62,14 @@ function removeAD() {
     .room-top-banner-box {
         display: none!important;
     }
+    /* 飘屏特效弹幕的图标前缀 */
+    #js-player-video-case [class*="danmuItem-"] > div:first-child:has(~ .customBarrage):is(
+        :empty[style*="background"][style*="url("],
+        :has(> .PlayerCustomBarrage-prefixPlugin)
+    ),
+    #js-player-video-case .DanmuEffectBC > .DanmuEffectBC-headerIcon {
+        display: none !important;
+    }
     /*弹幕框底部进场弹幕信息*/
     #js-barrage-extend-container {
         display: none!important;

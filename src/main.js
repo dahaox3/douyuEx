@@ -109,7 +109,6 @@ function initPkg() {
   initPkg_ChatTools();
   initPkg_MonthCost();
   initPkg_RoomVip();
-  initPkg_WeeklyPanel();
   initPkg_DanmakuCollect();
   initPkg_RestoreYuba();
   initPkg_ChangeDanmakuLengthLimit();
