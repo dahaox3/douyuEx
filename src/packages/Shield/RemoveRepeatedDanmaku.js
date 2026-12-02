@@ -1,20 +1,15 @@
+const repeatedDanmakuMaxSeconds = 300;
+const repeatedDanmakuStageSelector = ".danmu-fbb2a3";
+const repeatedDanmakuGroups = new Map();
+const repeatedDanmakuNodes = new WeakMap();
+const repeatedDanmakuOriginalFontSizeMap = new WeakMap();
+
 let isRemoveRepeatedDanmaku = getLocalIsRemoveRepeatedDanmaku();
 let repeatedDanmakuSeconds = getLocalRepeatedDanmakuSeconds();
 let isEnlargeDanmaku = getLocalIsEnlargeDanmaku();
-// 对象存储弹幕文本和过期时间戳
-let repeatedDanmakuMap = {};
-let repeatedDanmakuUuidMap = {};
-// 存储弹幕文本到首次出现的DOM元素的映射
-let repeatedDanmakuDomMap = {};
-// 存储弹幕文本的重复次数
-let repeatedDanmakuCountMap = {};
-// 存储弹幕DOM元素的原始fontSize
-let repeatedDanmakuOriginalFontSizeMap = new WeakMap();
-// 清理定时器
+let repeatedDanmakuSetupTimer = null;
 let repeatedDanmakuCleanupTimer = null;
 let repeatedDanmakuDomHook = null;
-
-if (isRemoveRepeatedDanmaku) removeRepeatedDanmaku();
 
 function initPkg_Shield_RemoveRepeatedDanmaku() {
   const shieldTool = document.getElementsByClassName("FilterKeywords")[0];
@@ -31,7 +26,7 @@ function initPkg_Shield_RemoveRepeatedDanmaku() {
   </div>
   <p class="FilterKeywords-intelligentText" style="display: flex; align-items: center;justify-content: space-between;">
     <span>
-      <input type="number" id="ex-repeatedDanmakuSeconds" min="1" max="300" value="${repeatedDanmakuSeconds}" style="width: 38px; height: 14px; text-align: center;" />
+      <input type="number" id="ex-repeatedDanmakuSeconds" min="1" max="${repeatedDanmakuMaxSeconds}" value="${repeatedDanmakuSeconds}" style="width: 38px; height: 14px; text-align: center;" />
       <span>秒内重复的弹幕只显示一次</span>
     </span>
     <label style="margin-left: 10px;display: inline-flex; align-items: center;">
@@ -57,24 +52,20 @@ function initPkg_Shield_RemoveRepeatedDanmaku() {
 
   // 输入框值改变事件
   secondsInput.addEventListener("input", () => {
-    let value = parseInt(secondsInput.value);
+    let value = parseInt(secondsInput.value, 10);
     if (isNaN(value) || value < 1) {
       value = 1;
       secondsInput.value = 1;
-    } else if (value > 300) {
-      value = 300;
-      secondsInput.value = 300;
+    } else if (value > repeatedDanmakuMaxSeconds) {
+      value = repeatedDanmakuMaxSeconds;
+      secondsInput.value = value;
     }
     repeatedDanmakuSeconds = value;
     setLocalRepeatedDanmakuSeconds(value);
 
     // 如果功能已开启，需要重启以应用新设置
     if (isRemoveRepeatedDanmaku) {
-      if (repeatedDanmakuDomHook) {
-        repeatedDanmakuDomHook.closeHook();
-        repeatedDanmakuDomHook = null;
-      }
-      stopRepeatedDanmakuCleanupTimer();
+      stopRepeatedDanmaku();
       removeRepeatedDanmaku();
     }
   });
@@ -93,30 +84,13 @@ function initPkg_Shield_RemoveRepeatedDanmaku() {
       statusSpan.textContent = "已开启";
       switchSpan.className = switchSpan.className.replace("is-noChecked", "is-checked");
     } else {
-      if (repeatedDanmakuDomHook) {
-        repeatedDanmakuDomHook.closeHook();
-        repeatedDanmakuDomHook = null;
-      }
-      stopRepeatedDanmakuCleanupTimer();
-      StyleHook_remove("Ex_Style_RemoveRepeatedDanmaku");
+      stopRepeatedDanmaku();
       StyleHook_remove("Ex_Style_RemoveRepeatedDanmaku_Count");
       statusSpan.className = statusSpan.className.replace("is-checked", "is-noChecked");
       statusSpan.textContent = "未开启";
       switchSpan.className = switchSpan.className.replace("is-checked", "is-noChecked");
     }
     saveRemoveRepeatedDanmaku();
-  });
-}
-
-function initPkg_Shield_RemoveRepeatedDanmaku_ScriptHook() {
-  scriptHook({
-    url: "/firstqueue",
-    callback: (content) => {
-      let newContent = content;
-      // 给弹幕飘屏添加属性
-      newContent = newContent.replace(`e.display=new e.renderer(e);`, `e.display=new e.renderer(e);e.display.raw.comment=e;`);
-      return newContent;
-    }
   });
 }
 
@@ -158,136 +132,115 @@ function removeRepeatedDanmaku() {
     `
   );
 
-  let timer = setInterval(() => {
-    const dom = document.querySelector(".danmu-fbb2a3");
-    if (dom) {
-      clearInterval(timer);
-      // 开启定期清理定时器
-      startRepeatedDanmakuCleanupTimer();
+  const watchStage = () => {
+    if (!document.querySelector(repeatedDanmakuStageSelector)) return;
+    clearInterval(repeatedDanmakuSetupTimer);
+    repeatedDanmakuSetupTimer = null;
+    repeatedDanmakuDomHook = new DomHook(repeatedDanmakuStageSelector, false, handleRepeatedDanmakuMutations);
+    repeatedDanmakuCleanupTimer = setInterval(cleanupExpiredRepeatedDanmaku, 20000);
+  };
 
-      repeatedDanmakuDomHook = new DomHook(".danmu-fbb2a3", false, (m) => {
-        if (m.length <= 0) return;
-        if (!isRemoveRepeatedDanmaku) return;
-        if (m[0].addedNodes.length <= 0 && m[0].removedNodes.length > 0) {
-          const removedDom = m[0].removedNodes[0];
-          const uuid = removedDom.comment.uuid;
-          const endTime = removedDom.comment.startTime + removedDom.comment.duration;
-          const now = Date.now();
-          if (now > endTime) return;
-          // 存储过期时间戳
-          repeatedDanmakuUuidMap[uuid] = now + repeatedDanmakuSeconds * 1000;
-
-          // 清理与该弹幕相关的DOM映射，防止内存泄露
-          const danmakuText = removedDom.textContent ? removedDom.textContent.trim() : "";
-          if (danmakuText && repeatedDanmakuDomMap[danmakuText] === removedDom) {
-            // 移除DOM引用，避免内存泄露
-            delete repeatedDanmakuDomMap[danmakuText];
-            delete repeatedDanmakuCountMap[danmakuText];
-            // 同时清理过期时间，因为首条弹幕已经被移除了
-            delete repeatedDanmakuMap[danmakuText];
-          }
-          return;
-        }
-
-        if (m[0].addedNodes.length <= 0) return;
-        const dom = m[0].addedNodes[0];
-        if (!dom) return;
-        const now = Date.now();
-        const uuid = dom.comment.uuid;
-        // 检查 UUID 是否存在且未过期
-        const uuidExpireTime = repeatedDanmakuUuidMap[uuid];
-        if (uuidExpireTime && now <= uuidExpireTime) return;
-
-        const danmakuText = dom.textContent ? dom.textContent.trim() : "";
-        if (!danmakuText || danmakuText.length === 0) return;
-
-        // 检查弹幕是否在指定秒数内出现过
-        const expireTime = repeatedDanmakuMap[danmakuText];
-
-        if (expireTime && now <= expireTime) {
-          // 这是重复弹幕，隐藏它
-          dom.className += " repeated-danmaku";
-
-          // 增加重复次数
-          repeatedDanmakuCountMap[danmakuText] = (repeatedDanmakuCountMap[danmakuText] || 1) + 1;
-
-          // 如果开启了放大重复弹幕功能，找到首次出现的弹幕DOM并增加fontSize
-          if (isEnlargeDanmaku) {
-            const firstDom = repeatedDanmakuDomMap[danmakuText];
-            if (firstDom && firstDom.parentNode) {
-              requestAnimationFrame(() => {
-                if (!firstDom.parentNode) return;
-                if (!repeatedDanmakuOriginalFontSizeMap.has(firstDom)) {
-                  const computedStyle = window.getComputedStyle(firstDom);
-                  repeatedDanmakuOriginalFontSizeMap.set(firstDom, computedStyle.fontSize);
-                }
-                const originalFontSize = repeatedDanmakuOriginalFontSizeMap.get(firstDom);
-                const baseFontSize = parseFloat(originalFontSize) || 20;
-                const repeatCount = repeatedDanmakuCountMap[danmakuText];
-                const newFontSize = Math.min(baseFontSize + (repeatCount - 1) * 2, 40);
-                firstDom.style.fontSize = newFontSize + "px";
-                firstDom.setAttribute("data-repeat-count", repeatCount);
-                firstDom.classList.remove("danmaku-combo-animation");
-                requestAnimationFrame(() => {
-                  if (!firstDom.parentNode) return;
-                  firstDom.classList.add("danmaku-combo-animation");
-                });
-              });
-            } else if (!firstDom || !firstDom.parentNode) {
-              // 如果首条弹幕的DOM已经不存在了，清理相关数据，防止内存泄露
-              delete repeatedDanmakuDomMap[danmakuText];
-              delete repeatedDanmakuCountMap[danmakuText];
-            }
-          }
-        } else {
-          // 首次出现的弹幕
-          repeatedDanmakuMap[danmakuText] = now + repeatedDanmakuSeconds * 1000;
-          repeatedDanmakuDomMap[danmakuText] = dom;
-          repeatedDanmakuCountMap[danmakuText] = 1;
-        }
-      });
-    }
-  }, 1000);
+  watchStage();
+  if (!repeatedDanmakuDomHook) {
+    repeatedDanmakuSetupTimer = setInterval(watchStage, 1000);
+  }
 }
 
-// 定期清理过期的弹幕记录
+function handleRepeatedDanmakuMutations(mutations) {
+  if (!isRemoveRepeatedDanmaku) return;
+  const now = Date.now();
+  for (const mutation of mutations) {
+    for (const dom of mutation.removedNodes) {
+      const group = repeatedDanmakuNodes.get(dom)?.group;
+      if (group?.firstDom === dom && !dom.isConnected) {
+        group.firstDom = null;
+      }
+    }
+    for (const dom of mutation.addedNodes) {
+      if (dom.nodeType === Node.ELEMENT_NODE && dom.parentNode === mutation.target) {
+        mergeRepeatedDanmaku(dom, now);
+      }
+    }
+  }
+}
+
+function mergeRepeatedDanmaku(dom, now) {
+  if (dom.querySelector(`:scope > ${clickableDanmakuAdTextSelector}`)) return;
+  const body = dom.querySelector('.customBarrage, [class*="super-text-"], [class*="textWrap-"]');
+  const text = (body || dom).textContent.trim();
+  if (!text) return;
+
+  // 播放器重绘同一条弹幕时可能会替换节点。
+  const id = dom.getAttribute("data-comment-uuid") || repeatedDanmakuNodes.get(dom)?.id || Symbol();
+  let group = repeatedDanmakuGroups.get(text);
+  if (!group || now >= group.expiresAt) {
+    group = {
+      firstId: id,
+      firstDom: null,
+      ids: new Set([id]),
+      count: 1,
+      expiresAt: now + repeatedDanmakuSeconds * 1000,
+      updatePending: false,
+    };
+    repeatedDanmakuGroups.set(text, group);
+  }
+  repeatedDanmakuNodes.set(dom, { id, group });
+
+  if (id === group.firstId && (!group.firstDom?.isConnected || group.firstDom === dom)) {
+    dom.classList.remove("repeated-danmaku");
+    group.firstDom = dom;
+    updateRepeatedDanmakuCount(text, group);
+    return;
+  }
+
+  dom.classList.add("repeated-danmaku");
+  if (group.ids.has(id)) return;
+  group.ids.add(id);
+  group.count++;
+  updateRepeatedDanmakuCount(text, group);
+}
+
+function updateRepeatedDanmakuCount(text, group) {
+  if (!isEnlargeDanmaku || group.count < 2 || !group.firstDom?.isConnected || group.updatePending) return;
+  group.updatePending = true;
+  requestAnimationFrame(() => {
+    group.updatePending = false;
+    const dom = group.firstDom;
+    if (!isEnlargeDanmaku || !dom?.isConnected || repeatedDanmakuGroups.get(text) !== group) return;
+
+    if (!repeatedDanmakuOriginalFontSizeMap.has(dom)) {
+      const fontSize = parseFloat(window.getComputedStyle(dom).fontSize) || 20;
+      repeatedDanmakuOriginalFontSizeMap.set(dom, fontSize);
+    }
+    const baseFontSize = repeatedDanmakuOriginalFontSizeMap.get(dom);
+    dom.style.fontSize = Math.min(baseFontSize + (group.count - 1) * 2, 40) + "px";
+    dom.setAttribute("data-repeat-count", group.count);
+    dom.classList.remove("danmaku-combo-animation");
+    requestAnimationFrame(() => {
+      if (dom.isConnected && repeatedDanmakuGroups.get(text) === group) {
+        dom.classList.add("danmaku-combo-animation");
+      }
+    });
+  });
+}
+
 function cleanupExpiredRepeatedDanmaku() {
   const now = Date.now();
-  // 删除过期的条目，清理Map防止内存泄露
-  for (const [key, expireTime] of Object.entries(repeatedDanmakuMap)) {
-    if (expireTime <= now) {
-      delete repeatedDanmakuMap[key];
-      // 同时清理相关的DOM映射和计数，防止内存泄露
-      // 不恢复fontSize，让弹幕保持放大的效果
-      delete repeatedDanmakuDomMap[key];
-      delete repeatedDanmakuCountMap[key];
-    }
-  }
-  // 清理过期的 UUID 记录
-  for (const [uuid, expireTime] of Object.entries(repeatedDanmakuUuidMap)) {
-    if (expireTime <= now) {
-      delete repeatedDanmakuUuidMap[uuid];
+  for (const [text, group] of repeatedDanmakuGroups) {
+    if (now >= group.expiresAt) {
+      repeatedDanmakuGroups.delete(text);
     }
   }
 }
 
-// 启动清理定时器
-function startRepeatedDanmakuCleanupTimer() {
-  if (repeatedDanmakuCleanupTimer) return; // 避免重复启动
-  repeatedDanmakuCleanupTimer = setInterval(cleanupExpiredRepeatedDanmaku, 20000);
-}
-
-// 停止清理定时器
-function stopRepeatedDanmakuCleanupTimer() {
-  if (repeatedDanmakuCleanupTimer) {
-    clearInterval(repeatedDanmakuCleanupTimer);
-    repeatedDanmakuCleanupTimer = null;
-  }
-  // 清空对象释放内存
-  repeatedDanmakuMap = {};
-  repeatedDanmakuUuidMap = {};
-  repeatedDanmakuDomMap = {};
-  repeatedDanmakuCountMap = {};
+function stopRepeatedDanmaku() {
+  clearInterval(repeatedDanmakuSetupTimer);
+  clearInterval(repeatedDanmakuCleanupTimer);
+  repeatedDanmakuSetupTimer = null;
+  repeatedDanmakuCleanupTimer = null;
+  repeatedDanmakuDomHook?.closeHook();
+  repeatedDanmakuDomHook = null;
+  repeatedDanmakuGroups.clear();
 }
 
 function saveRemoveRepeatedDanmaku() {
@@ -305,8 +258,8 @@ function setLocalIsRemoveRepeatedDanmaku(value) {
 function getLocalRepeatedDanmakuSeconds() {
   const saved = localStorage.getItem("ExSave_repeatedDanmakuSeconds");
   if (saved) {
-    const value = parseInt(saved);
-    if (!isNaN(value) && value >= 1 && value <= 60) {
+    const value = parseInt(saved, 10);
+    if (!isNaN(value) && value >= 1 && value <= repeatedDanmakuMaxSeconds) {
       return value;
     }
   }

@@ -58,7 +58,6 @@
 // @antifeature  tracking
 // ==/UserScript==
 function init() {
-  initPkg_Shield_RemoveRepeatedDanmaku_ScriptHook();
   initPkg_ShowDanmaku_ScriptHook();
   initScriptHook();
   initPkg_Night_Set_Fast();
@@ -70,6 +69,7 @@ function init() {
   initHighestVideoQuality();
   initPkg_NoLogin();
   removeAD();
+  if (isRemoveRepeatedDanmaku) removeRepeatedDanmaku();
   initPkg_Statistics();
   initPkg_Console();
   initPkg_Menu();

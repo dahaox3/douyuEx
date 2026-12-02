@@ -1,3 +1,5 @@
+const clickableDanmakuAdTextSelector = ".text-c3935e";
+
 function initPkg_RemoveAD() {
     let t = setInterval(() => {
         let a = getValidDom([".PlayerToolbar-ContentCell .PlayerToolbar-Wealth", "#js-backpack-enter"]);
@@ -68,6 +70,10 @@ function removeAD() {
         :has(> .PlayerCustomBarrage-prefixPlugin)
     ),
     #js-player-video-case .DanmuEffectBC > .DanmuEffectBC-headerIcon {
+        display: none !important;
+    }
+    /* 点击跳转到活动页的飘屏广告 */
+    #js-player-video-case [class*="danmuItem-"]:has(> ${clickableDanmakuAdTextSelector}) {
         display: none !important;
     }
     /*弹幕框底部进场弹幕信息*/
